@@ -714,7 +714,24 @@ function genRoomCode(){
   return s;
 }
 
+// Si el servidor público de PeerJS falla, puedes usar uno propio rellenando esto:
+const PEER_SERVER={host:'pixel-chess-server-production.up.railway.app',port:443,path:'/',secure:true};
+function peerOpts(){
+  return Object.assign({debug:1,config:{iceServers:[
+    {urls:'stun:stun.l.google.com:19302'},
+    {urls:'stun:stun1.l.google.com:19302'},
+    {urls:'stun:stun.cloudflare.com:3478'}
+  ]}},PEER_SERVER||{});
+}
+let connTimer=null;
+function startConnTimeout(){
+  clearTimeout(connTimer);
+  connTimer=setTimeout(()=>handlePeerError({type:'timeout'},false),15000);
+}
+function clearConnTimeout(){clearTimeout(connTimer);connTimer=null}
+
 function cancelOnlineSetup(){
+  clearConnTimeout();
   if(peer){ try{peer.destroy()}catch(e){} peer=null; }
   conn=null;
   online.connected=false; online.isHost=false; online.myColor=null; online.roomCode=null;
@@ -732,9 +749,11 @@ function createRoom(){
   document.getElementById('room-code-display').style.display='none';
   document.getElementById('ow-msg').textContent='Iniciando conexión...';
 
-  peer=new Peer('pxc-'+online.roomCode,{debug:0});
+  startConnTimeout();
+  peer=new Peer('pxc-'+online.roomCode,peerOpts());
 
   peer.on('open',()=>{
+    clearConnTimeout();
     document.getElementById('ow-title').textContent='SALA CREADA';
     document.getElementById('ow-spinner').style.display='none';
     document.getElementById('ow-hint').style.display='block';
@@ -771,10 +790,11 @@ function joinRoom(code){
   document.getElementById('room-code-display').style.display='none';
   document.getElementById('ow-msg').textContent='Buscando sala '+code+'...';
 
-  peer=new Peer(undefined,{debug:0});
+  startConnTimeout();
+  peer=new Peer(undefined,peerOpts());
   peer.on('open',()=>{
     conn=peer.connect('pxc-'+online.roomCode,{reliable:true});
-    conn.on('open',()=>bindConnEvents(false));
+    conn.on('open',()=>{ clearConnTimeout(); bindConnEvents(false); });
     conn.on('error',err=>handlePeerError(err,false));
   });
   peer.on('error',err=>handlePeerError(err,false));
@@ -782,8 +802,12 @@ function joinRoom(code){
 
 function handlePeerError(err,isCreating){
   console.error('Peer error:',err);
+  clearConnTimeout();
   let msg='Error de conexión.';
-  if(err.type==='peer-unavailable') msg='No se encontró ninguna sala con ese código.';
+  if(err.type==='timeout') msg='No se pudo conectar. El servidor de salas puede estar caído o tu red bloquea la conexión. Inténtalo de nuevo en unos minutos.';
+  else if(err.type==='server-error'||err.type==='socket-error'||err.type==='socket-closed') msg='No se pudo contactar con el servidor de salas (PeerJS). Puede estar caído; reintenta más tarde.';
+  else if(err.type==='webrtc') msg='Falló la conexión directa con tu rival (red o firewall).';
+  else if(err.type==='peer-unavailable') msg='No se encontró ninguna sala con ese código.';
   else if(err.type==='unavailable-id') msg='Ese código ya está en uso, intenta crear otra sala.';
   else if(err.type==='network') msg='Error de red. Revisa tu conexión a internet.';
   if(document.getElementById('online-wait-screen').classList.contains('active')){

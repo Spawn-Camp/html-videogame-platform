@@ -1061,7 +1061,7 @@ let mergeAnims = [];  // {fromR,fromC,toR,toC,type,t} — donor slides to target
 let score     = 0;
 // Per-mode local best (UI display only — real ranking is Firebase)
 function getHighscore() {
-  return parseInt(localStorage.getItem('rc2_hs_' + gameMode) || '0');
+  return Number(localStorage.getItem('rc2_hs_' + gameMode)) || 0;
 }
 function setHighscore(val) {
   localStorage.setItem('rc2_hs_' + gameMode, val);
@@ -1139,11 +1139,11 @@ function hexToRgb(hex) {
 }
 
 function fmt(n) {
-  if(n>=1e12) return (n/1e12).toFixed(2)+'T';
-  if(n>=1e9)  return (n/1e9).toFixed(2)+'B';
-  if(n>=1e6)  return (n/1e6).toFixed(2)+'M';
-  if(n>=1e3)  return (n/1e3).toFixed(1)+'K';
-  return Math.floor(n).toString();
+  if(n<1e3) return Math.floor(n).toString();
+  const units = ['K','M','B','T','Qa','Qi','Sx','Sp','Oc','No','Dc'];
+  const i = Math.floor(Math.log10(n)/3) - 1;
+  if(i >= units.length) return n.toExponential(2).replace('+','');
+  return (n/Math.pow(1000,i+1)).toFixed(i===0?1:2) + units[i];
 }
 function esc(s){ return s.replace(/[&<>"']/g,''); }
 function rnd(n){ return Math.floor(Math.random()*n); }

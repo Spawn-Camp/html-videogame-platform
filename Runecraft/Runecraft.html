@@ -1059,7 +1059,7 @@ let fuseAnims  = [];  // {r,c,t} — pop-in on evolved cell
 let mergeAnims = [];  // {fromR,fromC,toR,toC,type,t} — donor slides to target
 
 let score     = 0;
-// Per-mode local best (UI display only — real ranking is Supabase)
+// Per-mode local best (UI display only — real ranking is Firebase)
 function getHighscore() {
   return parseInt(localStorage.getItem('rc2_hs_' + gameMode) || '0');
 }
@@ -2255,22 +2255,43 @@ function updateEvoChain(){
 }
 
 // ═══════════════════════════════════════
-// LEADERBOARD / SUPABASE
+// LEADERBOARD / FIREBASE (Firestore)
 // ═══════════════════════════════════════
-const SB_URL = 'https://ivfdkqfdxwxonteocebe.supabase.co';
-const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml2ZmRrcWZkeHd4b250ZW9jZWJlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzIxMTk1NzYsImV4cCI6MjA4NzY5NTU3Nn0.aMap8xulhjT2K6Up-LWsgzKj0DHNhUEVEtcvg3av_u4';
-const SB_HDR = { 'apikey': SB_KEY, 'Authorization': 'Bearer '+SB_KEY, 'Content-Type': 'application/json' };
+const firebaseConfig = {
+  apiKey: "AIzaSyBdgMsmizifbuodJl_QJJ_kKDcuWWD_qg8",
+  authDomain: "runecraft-fc7ba.firebaseapp.com",
+  projectId: "runecraft-fc7ba",
+  storageBucket: "runecraft-fc7ba.firebasestorage.app",
+  messagingSenderId: "216647383393",
+  appId: "1:216647383393:web:bf14315da536287e912d20"
+};
 
-async function sbFetch(path, opts={}) {
-  const res = await fetch(SB_URL + path, { headers: SB_HDR, ...opts });
-  if(!res.ok) {
-    const body = await res.text();
-    console.error('[Supabase]', res.status, path, body);
-    throw new Error(`HTTP ${res.status}: ${body}`);
+let _fbPromise = null;
+function getFB() {
+  if(!_fbPromise) {
+    const base = 'https://www.gstatic.com/firebasejs/13.5.1/';
+    _fbPromise = Promise.all([
+      import(base + 'firebase-app.js'),
+      import(base + 'firebase-firestore.js')
+    ]).then(([app, fs]) => ({ fs, db: fs.getFirestore(app.initializeApp(firebaseConfig)) }))
+      .catch(e => { _fbPromise = null; throw e; });
   }
-  // 204 No Content or 201 with empty body — both mean success
-  const text = await res.text();
-  return text ? JSON.parse(text) : null;
+  return _fbPromise;
+}
+
+// One collection per mode, so no composite index is needed
+const scoresCol = mode => mode === 'hardcore' ? 'scores_hardcore' : 'scores_normal';
+
+async function fetchScores(mode) {
+  const { fs, db } = await getFB();
+  const q = fs.query(fs.collection(db, scoresCol(mode)), fs.orderBy('score', 'desc'), fs.limit(50));
+  const snap = await fs.getDocs(q);
+  return snap.docs.map(d => d.data());
+}
+
+async function saveScore(mode, entry) {
+  const { fs, db } = await getFB();
+  await fs.addDoc(fs.collection(db, scoresCol(mode)), { ...entry, createdAt: fs.serverTimestamp() });
 }
 
 async function loadLB() {
@@ -2282,7 +2303,7 @@ async function loadLB() {
   if(lbTitle) lbTitle.textContent = gameMode === 'hardcore' ? '🏆 HC' : t('labelLb');
   try {
     const mode = gameMode === 'hardcore' ? 'hardcore' : 'normal';
-    const data = await sbFetch(`/rest/v1/scores?mode=eq.${mode}&order=score.desc&limit=50`);
+    const data = await fetchScores(mode);
     renderLB(data);
   } catch(e) {
     console.error('[loadLB]', e.message);
@@ -2320,10 +2341,7 @@ async function submitScore() {
   setSubmitStatus('Saving...');
 
   try {
-    await sbFetch('/rest/v1/scores', {
-      method: 'POST',
-      body: JSON.stringify({ name, score, level, mode: gameMode })
-    });
+    await saveScore(gameMode, { name, score: Math.floor(score), level });
     setSubmitStatus('✓ ' + name + ' — ' + fmt(score) + ' pts');
     await loadLB();
   } catch(e) {
@@ -2379,7 +2397,7 @@ async function updateRankOverlay() {
   const title = document.getElementById('rankTitle');
   if(title) title.textContent = _rankMode==='hardcore' ? '🏆 HC RANKING' : '🏆 RANKING';
   try {
-    const data = await sbFetch(`/rest/v1/scores?mode=eq.${_rankMode}&order=score.desc&limit=50`);
+    const data = await fetchScores(_rankMode);
     const html = !data||!data.length
       ? `<li class="lb-empty">Sin puntuaciones aún</li>`
       : data.map((s,i) => {
